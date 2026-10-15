@@ -28,6 +28,12 @@ const char* AP_PASSWORD = nullptr;          // nullptr = AP abierto
 // Namespace de almacenamiento no volátil (NVS)
 #define NVS_NAMESPACE "wifi"
 
+// Botón para forzar el portal de configuración aunque la red guardada conecte.
+// GPIO 0 = botón BOOT de la devkit (tiene pull-up; se lee LOW al pulsarlo).
+// Al arrancar hay una ventana de PORTAL_BUTTON_WINDOW_MS para pulsarlo.
+#define PORTAL_BUTTON_PIN        0
+#define PORTAL_BUTTON_WINDOW_MS  3000
+
 // ------------------- Telemetría push al VPS -------------------
 // El ESP32 envía su estado al VPS cada PUSH_INTERVAL_MS y recibe en la respuesta
 // el estado deseado de la salida (control remoto sin necesidad de túnel).
@@ -192,6 +198,9 @@ void handleRoot() {
   html += "<p>Ejemplo: curl -H 'X-API-Key: &lt;tu_api_key&gt;' http://";
   html += WiFi.localIP().toString();
   html += "/api/hello</p>";
+  html += "<p>Reconfigurar WiFi: mantén pulsado el botón BOOT durante los primeros ";
+  html += String(PORTAL_BUTTON_WINDOW_MS / 1000);
+  html += " s tras resetear para abrir el portal 'ESP32-Setup'.</p>";
   server.send(200, "text/html", html);
 }
 
@@ -321,14 +330,23 @@ void startApPortal() {
   Serial.println("Arrancando portal cautivo en modo AP...");
   apMode = true;
 
-  // AP_STA para poder escanear redes mientras servimos el portal
-  WiFi.mode(WIFI_AP_STA);
+  // Detener los reintentos de la STA antes de levantar el SoftAP: en WIFI_AP_STA
+  // el AP comparte la única radio y sigue el salto de canal de la STA; si la STA
+  // sigue intentando una red fallida, el AP se vuelve inestable o no llega a verse.
+  WiFi.setAutoReconnect(false);
+  WiFi.mode(WIFI_AP_STA);   // AP_STA para poder escanear redes mientras servimos el portal
+  WiFi.disconnect(false);   // corta el intento de conexión STA sin apagar la interfaz (scan sigue ok)
+
   WiFi.softAPConfig(apIP, apIP, IPAddress(255, 255, 255, 0));
+  // Canal fijo 1: sin STA conectada, deja el SoftAP estable en un canal conocido.
+  bool apOk;
   if (AP_PASSWORD != nullptr && strlen(AP_PASSWORD) >= 8) {
-    WiFi.softAP(AP_SSID, AP_PASSWORD);
+    apOk = WiFi.softAP(AP_SSID, AP_PASSWORD, 1);
   } else {
-    WiFi.softAP(AP_SSID);
+    apOk = WiFi.softAP(AP_SSID, nullptr, 1);
   }
+  Serial.println(apOk ? "SoftAP iniciado correctamente"
+                      : "ERROR: no se pudo iniciar el SoftAP");
 
   Serial.print("AP \"");
   Serial.print(AP_SSID);
@@ -453,14 +471,34 @@ void setup() {
   const char* headerKeys[] = {"X-API-Key", "x-api-key", "Authorization"};
   server.collectHeaders(headerKeys, 3);
 
+  // Ventana para forzar el portal: mantén pulsado BOOT en los próximos segundos.
+  // Útil cuando la red guardada SÍ conecta pero igual quieres reconfigurar WiFi.
+  pinMode(PORTAL_BUTTON_PIN, INPUT_PULLUP);
+  bool forcePortal = false;
+  Serial.printf("Pulsa BOOT en los próximos %d s para forzar el portal de config...\n",
+                PORTAL_BUTTON_WINDOW_MS / 1000);
+  unsigned long btnStart = millis();
+  while (millis() - btnStart < PORTAL_BUTTON_WINDOW_MS) {
+    if (digitalRead(PORTAL_BUTTON_PIN) == LOW) {
+      forcePortal = true;
+      Serial.println("Botón BOOT detectado: se forzará el portal AP.");
+      break;
+    }
+    delay(20);
+  }
+
   // Cargar credenciales (NVS o defaults) e intentar conectar
   String connSsid, connPass;
   loadCredentials(connSsid, connPass);
 
-  if (connectToWifi(connSsid, connPass)) {
+  if (!forcePortal && connectToWifi(connSsid, connPass)) {
     startStaServer();
   } else {
-    Serial.println("Sin conexión: arrancando portal para configurar una red.");
+    if (forcePortal) {
+      Serial.println("Portal forzado por botón: arrancando AP de configuración.");
+    } else {
+      Serial.println("Sin conexión: arrancando portal para configurar una red.");
+    }
     startApPortal();
   }
 
