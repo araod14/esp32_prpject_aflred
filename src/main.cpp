@@ -62,7 +62,11 @@ PEGA_AQUI_LA_CA_ISRG_ROOT_X1_SI_ACTIVAS_LA_VALIDACION_TLS
 -----END CERTIFICATE-----
 )CERT";
 
-// NTC Thermistor (GPIO 34 / D34, ADC1, divisor con 10k pull-up a 3.3V)
+// NTC Thermistor (GPIO 34 / D34, ADC1)
+// Divisor: 3.3V -- [NTC] -- (nodo ADC = GPIO34) -- [10k a GND].
+// Con el NTC en la pata alta, al subir la temperatura baja R_NTC, sube la tension
+// del nodo y sube 'raw', de ahi la forma de la ecuacion de abajo (R = Rs*(ADC/raw - 1)).
+// Si cableas el NTC a GND (10k arriba) la ecuacion se invierte: R = Rs / (ADC/raw - 1).
 // Nota: usar ADC1 (GPIO 32-39) porque ADC2 (ej. GPIO 4) no funciona con WiFi activo.
 #define THERMISTOR_PIN     34
 #define SERIES_RESISTOR    10000.0
@@ -87,7 +91,7 @@ const IPAddress apIP(192, 168, 4, 1);
 float readTemperature() {
   int raw = analogRead(THERMISTOR_PIN);
   if (raw <= 0) return NAN;
-  float resistance = SERIES_RESISTOR / (ADC_MAX / (float)raw - 1.0);
+  float resistance = SERIES_RESISTOR * (ADC_MAX / (float)raw - 1.0);
   float steinhart = resistance / NOMINAL_RESISTANCE;
   steinhart = log(steinhart);
   steinhart /= BETA_COEFFICIENT;
