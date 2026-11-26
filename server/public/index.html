@@ -43,14 +43,31 @@
     <section class="chart-section">
       <div class="chart-header">
         <h2>Histórico de temperatura</h2>
-        <select id="range">
+        <select id="range" aria-label="Período del histórico">
           <option value="15">15 min</option>
           <option value="60" selected>1 hora</option>
           <option value="360">6 horas</option>
           <option value="1440">24 horas</option>
         </select>
       </div>
-      <canvas id="chart" width="900" height="320"></canvas>
+      <dl class="chart-summary">
+        <div><dt>Mínima</dt><dd id="chart-min">—</dd></div>
+        <div><dt>Máxima</dt><dd id="chart-max">—</dd></div>
+        <div><dt>Promedio</dt><dd id="chart-avg">—</dd></div>
+      </dl>
+      <div class="chart-plot" id="chart-plot">
+        <canvas id="chart" width="900" height="320" tabindex="0"
+          aria-label="Histórico de temperatura. Usa las flechas para recorrer las lecturas y Escape para cerrar el detalle."></canvas>
+        <div id="chart-guide" class="chart-guide" aria-hidden="true" hidden>
+          <span id="chart-dot"></span>
+        </div>
+        <div id="chart-detail" class="chart-detail" hidden>
+          <strong id="chart-value"></strong>
+          <time id="chart-time"></time>
+        </div>
+        <span id="chart-announcement" class="chart-announcement" role="status"></span>
+      </div>
+      <p id="chart-error" role="status" hidden>No se pudo actualizar el histórico. Se reintentará automáticamente.</p>
     </section>
   </main>
 

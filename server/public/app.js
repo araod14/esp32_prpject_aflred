@@ -81,93 +81,246 @@ $('btn-clear').addEventListener('click', () => sendCommand(null));
 const canvas = $('chart');
 const ctx = canvas.getContext('2d');
 
-function drawChart(points) {
-  const dpr = window.devicePixelRatio || 1;
-  const cssW = canvas.clientWidth || 900;
-  const cssH = 320;
-  canvas.width = cssW * dpr;
-  canvas.height = cssH * dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
+const plot = $('chart-plot');
+const guide = $('chart-guide');
+const detail = $('chart-detail');
+const announcement = $('chart-announcement');
+const temperatureFormat = new Intl.NumberFormat('es', {
+  minimumFractionDigits: 1, maximumFractionDigits: 2,
+});
+const dateFormat = new Intl.DateTimeFormat('es', {
+  day: 'numeric', month: 'short', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+const timeFormat = new Intl.DateTimeFormat('es', {
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const dayTimeFormat = new Intl.DateTimeFormat('es', {
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 
-  const pad = { l: 44, r: 12, t: 14, b: 26 };
-  const W = cssW - pad.l - pad.r;
-  const H = cssH - pad.t - pad.b;
+let historyPoints = [];
+let readings = [];
+let geometry;
+let activeIndex = -1;
+let selectionMode;
+let requestId = 0;
+let displayedRange;
+const range = $('range');
 
-  const styles = getComputedStyle(document.documentElement);
-  const muted = styles.getPropertyValue('--muted').trim() || '#8a95ab';
-  const accent = styles.getPropertyValue('--accent').trim() || '#4da3ff';
-  const border = styles.getPropertyValue('--border').trim() || '#2b3446';
+function formatTemperature(value) {
+  return `${temperatureFormat.format(value)} °C`;
+}
 
-  const temps = points.map((p) => p.temp_c).filter((v) => v != null);
-  if (points.length < 2 || temps.length === 0) {
-    ctx.fillStyle = muted;
-    ctx.font = '14px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Sin datos suficientes todavía…', cssW / 2, cssH / 2);
+function showReading(index, mode) {
+  activeIndex = index;
+  selectionMode = index < 0 ? undefined : mode;
+  guide.hidden = detail.hidden = index < 0;
+  if (index < 0) {
+    announcement.textContent = '';
     return;
   }
 
-  let min = Math.min(...temps);
-  let max = Math.max(...temps);
-  if (max - min < 1) { min -= 1; max += 1; }
-  const t0 = points[0].ts;
-  const t1 = points[points.length - 1].ts;
-  const spanT = Math.max(1, t1 - t0);
+  const reading = readings[index];
+  const { x, y, top, bottom, width } = geometry;
+  const px = x(reading.ts);
+  const py = y(reading.temp_c);
+  guide.style.left = `${px}px`;
+  guide.style.top = `${top}px`;
+  guide.style.height = `${bottom - top}px`;
+  $('chart-dot').style.top = `${py - top}px`;
 
-  const x = (ts) => pad.l + ((ts - t0) / spanT) * W;
-  const y = (v) => pad.t + H - ((v - min) / (max - min)) * H;
+  const temperature = formatTemperature(reading.temp_c);
+  const timestamp = dateFormat.format(reading.ts);
+  $('chart-value').textContent = temperature;
+  $('chart-time').textContent = timestamp;
+  $('chart-time').dateTime = new Date(reading.ts).toISOString();
+  const right = px + 12;
+  const left = right + detail.offsetWidth <= width ? right : px - detail.offsetWidth - 12;
+  detail.style.left = `${Math.max(0, Math.min(left, width - detail.offsetWidth))}px`;
+  detail.style.top = `${Math.max(0, Math.min(py - detail.offsetHeight / 2, bottom - detail.offsetHeight))}px`;
+  if (mode === 'keyboard') announcement.textContent = `${temperature} · ${timestamp}`;
+}
 
-  // Grid + etiquetas Y
-  ctx.strokeStyle = border;
+function drawChart() {
+  const dpr = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const left = 48;
+  const right = width - 12;
+  const top = 28;
+  const bottom = height - 25;
+  if (right <= left || bottom <= top) return;
+
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const styles = getComputedStyle(document.documentElement);
+  const muted = styles.getPropertyValue('--muted').trim();
+  const accent = styles.getPropertyValue('--accent').trim();
+
   ctx.fillStyle = muted;
-  ctx.font = '11px system-ui, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.lineWidth = 1;
-  const ticks = 4;
-  for (let i = 0; i <= ticks; i++) {
-    const v = min + ((max - min) * i) / ticks;
-    const yy = y(v);
-    ctx.beginPath();
-    ctx.moveTo(pad.l, yy);
-    ctx.lineTo(cssW - pad.r, yy);
-    ctx.stroke();
-    ctx.fillText(v.toFixed(1), pad.l - 6, yy + 3);
+  ctx.font = '12px system-ui, sans-serif';
+  if (!readings.length) {
+    geometry = undefined;
+    showReading(-1);
+    ctx.textAlign = 'center';
+    ctx.fillText('Sin lecturas de temperatura en este período', width / 2, height / 2, width - 12);
+    return;
   }
 
-  // Etiquetas X (inicio / fin)
-  ctx.textAlign = 'left';
-  ctx.fillText(new Date(t0).toLocaleTimeString(), pad.l, cssH - 8);
-  ctx.textAlign = 'right';
-  ctx.fillText(new Date(t1).toLocaleTimeString(), cssW - pad.r, cssH - 8);
+  let min = Infinity;
+  let max = -Infinity;
+  for (const reading of readings) {
+    min = Math.min(min, reading.temp_c);
+    max = Math.max(max, reading.temp_c);
+  }
+  const step = Math.max(1, Math.ceil((max - min) / 4 * 10)) / 10;
+  const lower = Math.floor(min / step) * step - step;
+  const upper = Math.ceil(max / step) * step + step;
+  const start = historyPoints[0].ts;
+  const end = historyPoints[historyPoints.length - 1].ts;
+  const x = (ts) => start === end ? (left + right) / 2 :
+    left + (ts - start) / (end - start) * (right - left);
+  const y = (value) => bottom - (value - lower) / (upper - lower) * (bottom - top);
+  geometry = { x, y, left, right, top, bottom, width };
 
-  // Línea
-  ctx.strokeStyle = accent;
+  ctx.strokeStyle = styles.getPropertyValue('--border').trim();
+  ctx.lineWidth = 1;
+  ctx.textAlign = 'right';
+  ctx.fillText('°C', left - 6, 14);
+  const intervals = Math.round((upper - lower) / step);
+  for (let i = 0; i <= intervals; i++) {
+    const value = lower + i * step;
+    const py = y(value);
+    ctx.beginPath();
+    ctx.moveTo(left, py);
+    ctx.lineTo(right, py);
+    ctx.stroke();
+    ctx.fillText(temperatureFormat.format(Math.abs(value) < 1e-9 ? 0 : value), left - 6, py + 4, left - 8);
+  }
+
+  const crossesDay = new Date(start).toDateString() !== new Date(end).toDateString();
+  const tickFormat = crossesDay ? dayTimeFormat : timeFormat;
+  const tickWidth = crossesDay ? 122 : 64;
+  const tickCount = Math.max(1, Math.min(6, Math.floor((right - left) / tickWidth) - 1));
+  for (let i = 0; i <= tickCount; i++) {
+    if (start === end && i > 0) break;
+    const ts = start + (end - start) * i / tickCount;
+    ctx.textAlign = start === end ? 'center' : i === 0 ? 'left' : i === tickCount ? 'right' : 'center';
+    ctx.fillText(tickFormat.format(ts), x(ts), height - 6, Math.min(tickWidth - 12, (right - left) / 2 - 4));
+  }
+
+  ctx.strokeStyle = ctx.fillStyle = accent;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  let started = false;
-  for (const p of points) {
-    if (p.temp_c == null) continue;
-    const px = x(p.ts);
-    const py = y(p.temp_c);
-    if (!started) { ctx.moveTo(px, py); started = true; }
-    else ctx.lineTo(px, py);
+  let previous = null;
+  const isolated = [];
+  for (let i = 0; i < historyPoints.length; i++) {
+    const point = historyPoints[i];
+    if (!Number.isFinite(point.temp_c)) {
+      previous = null;
+      continue;
+    }
+    if (previous) {
+      ctx.lineTo(x(point.ts), y(point.temp_c));
+    } else {
+      ctx.moveTo(x(point.ts), y(point.temp_c));
+      if (!Number.isFinite(historyPoints[i + 1]?.temp_c)) isolated.push(point);
+    }
+    previous = point;
   }
   ctx.stroke();
+  for (const point of isolated) {
+    ctx.beginPath();
+    ctx.arc(x(point.ts), y(point.temp_c), 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (activeIndex >= 0) showReading(activeIndex, selectionMode);
 }
 
+function inspectPointer(event, mode) {
+  if (!geometry) return;
+  const rect = canvas.getBoundingClientRect();
+  const px = event.clientX - rect.left;
+  const py = event.clientY - rect.top;
+  const { left, right, top, bottom, x } = geometry;
+  if (px < left || px > right || py < top || py > bottom) {
+    showReading(-1);
+    return;
+  }
+
+  let low = 0;
+  let high = readings.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (x(readings[mid].ts) < px) low = mid + 1;
+    else high = mid;
+  }
+  const index = low > 0 && px - x(readings[low - 1].ts) <= x(readings[low].ts) - px ? low - 1 : low;
+  if (index !== activeIndex || mode !== selectionMode) showReading(index, mode);
+}
+
+canvas.addEventListener('pointermove', (event) => {
+  if (event.pointerType !== 'touch') inspectPointer(event, 'hover');
+});
+canvas.addEventListener('pointerleave', () => {
+  if (selectionMode === 'hover') showReading(-1);
+});
+canvas.addEventListener('pointerup', (event) => {
+  if (event.pointerType === 'touch') inspectPointer(event, 'touch');
+});
+canvas.addEventListener('blur', () => {
+  if (selectionMode === 'keyboard') showReading(-1);
+});
+canvas.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') showReading(-1);
+  if (!geometry || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  const step = event.key === 'ArrowRight' ? 1 : -1;
+  const index = activeIndex < 0 ? (step > 0 ? 0 : readings.length - 1) :
+    Math.max(0, Math.min(activeIndex + step, readings.length - 1));
+  showReading(index, 'keyboard');
+});
+
 async function refreshChart() {
+  const minutes = range.value;
+  const id = ++requestId;
   try {
-    const minutes = $('range').value;
     const points = await api(`/api/history?minutes=${minutes}`);
-    drawChart(points);
-  } catch (e) {
-    /* silencioso */
+    if (id !== requestId) return;
+    const selected = displayedRange === minutes ? readings[activeIndex] : undefined;
+    historyPoints = points;
+    readings = points.filter((point) => Number.isFinite(point.temp_c));
+    displayedRange = minutes;
+    activeIndex = selected ? readings.findIndex((point) =>
+      point.ts === selected.ts && point.temp_c === selected.temp_c) : -1;
+    if (activeIndex < 0) showReading(-1);
+
+    let min = Infinity;
+    let max = -Infinity;
+    let sum = 0;
+    for (const { temp_c } of readings) {
+      min = Math.min(min, temp_c);
+      max = Math.max(max, temp_c);
+      sum += temp_c;
+    }
+    $('chart-min').textContent = readings.length ? formatTemperature(min) : '—';
+    $('chart-max').textContent = readings.length ? formatTemperature(max) : '—';
+    $('chart-avg').textContent = readings.length ? formatTemperature(sum / readings.length) : '—';
+    $('chart-error').hidden = true;
+    drawChart();
+  } catch (error) {
+    if (id === requestId) $('chart-error').hidden = false;
   }
 }
 
-$('range').addEventListener('change', refreshChart);
-window.addEventListener('resize', refreshChart);
+range.addEventListener('change', () => {
+  showReading(-1);
+  refreshChart();
+});
+new ResizeObserver(drawChart).observe(plot);
 
 // -------- Loop de refresco --------
 refreshState();
