@@ -55,15 +55,17 @@
         <div><dt>Máxima</dt><dd><span id="chart-max">—</span><small id="chart-max-time"></small></dd></div>
         <div><dt>Promedio</dt><dd id="chart-avg">—</dd></div>
       </dl>
+      <div class="chart-selection">
+        <div id="chart-detail" class="chart-detail" hidden>
+          <strong id="chart-value"></strong>
+          <time id="chart-time"></time>
+        </div>
+      </div>
       <div class="chart-plot" id="chart-plot">
         <canvas id="chart" width="900" height="320" tabindex="0"
           aria-label="Histórico de temperatura. Usa las flechas para recorrer las lecturas y Escape para cerrar el detalle."></canvas>
         <div id="chart-guide" class="chart-guide" aria-hidden="true" hidden>
           <span id="chart-dot"></span>
-        </div>
-        <div id="chart-detail" class="chart-detail" hidden>
-          <strong id="chart-value"></strong>
-          <time id="chart-time"></time>
         </div>
         <span id="chart-announcement" class="chart-announcement" role="status"></span>
       </div>

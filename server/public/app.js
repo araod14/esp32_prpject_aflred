@@ -161,7 +161,7 @@ function showReading(index, mode) {
   }
 
   const reading = readings[index];
-  const { x, y, top, bottom, width } = geometry;
+  const { x, y, top, bottom } = geometry;
   const px = x(reading.ts);
   const py = y(reading.temp_c);
   guide.style.left = `${px}px`;
@@ -174,10 +174,6 @@ function showReading(index, mode) {
   $('chart-value').textContent = temperature;
   $('chart-time').textContent = timestamp;
   $('chart-time').dateTime = new Date(reading.ts).toISOString();
-  const right = px + 12;
-  const left = right + detail.offsetWidth <= width ? right : px - detail.offsetWidth - 12;
-  detail.style.left = `${Math.max(0, Math.min(left, width - detail.offsetWidth))}px`;
-  detail.style.top = `${Math.max(0, Math.min(py - detail.offsetHeight / 2, bottom - detail.offsetHeight))}px`;
   if (mode === 'keyboard') announcement.textContent = `${temperature} · ${timestamp}`;
 }
 
@@ -222,7 +218,7 @@ function drawChart() {
   const x = (ts) => start === end ? (left + right) / 2 :
     left + (ts - start) / (end - start) * (right - left);
   const y = (value) => bottom - (value - lower) / (upper - lower) * (bottom - top);
-  geometry = { x, y, left, right, top, bottom, width };
+  geometry = { x, y, left, right, top, bottom };
 
   ctx.strokeStyle = styles.getPropertyValue('--border').trim();
   ctx.lineWidth = 1;
