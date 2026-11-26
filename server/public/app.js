@@ -106,11 +106,50 @@ let activeIndex = -1;
 let selectionMode;
 let requestId = 0;
 let displayedRange;
+let tablePage = 0;
 const range = $('range');
+const PAGE_SIZE = 50;
 
 function formatTemperature(value) {
   return `${temperatureFormat.format(value)} °C`;
 }
+
+function renderReadingsTable() {
+  if (!$('readings-details').open) return;
+  const totalPages = Math.max(1, Math.ceil(historyPoints.length / PAGE_SIZE));
+  tablePage = Math.max(0, Math.min(tablePage, totalPages - 1));
+  const start = historyPoints.length - 1 - tablePage * PAGE_SIZE;
+  const end = Math.max(-1, start - PAGE_SIZE);
+  const rows = [];
+  for (let i = start; i > end; i--) {
+    const point = historyPoints[i];
+    const tr = document.createElement('tr');
+    const time = document.createElement('td');
+    const temperature = document.createElement('td');
+    time.textContent = dateFormat.format(point.ts);
+    temperature.textContent = Number.isFinite(point.temp_c)
+      ? formatTemperature(point.temp_c) : 'Sin lectura';
+    tr.append(time, temperature);
+    rows.push(tr);
+  }
+  if (!rows.length) {
+    const tr = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 2;
+    cell.textContent = 'No hay lecturas en este período.';
+    tr.append(cell);
+    rows.push(tr);
+  }
+  $('readings-body').replaceChildren(...rows);
+  const pageText = `Página ${tablePage + 1} de ${totalPages}`;
+  if ($('readings-page').textContent !== pageText) $('readings-page').textContent = pageText;
+  $('readings-prev').disabled = tablePage === 0;
+  $('readings-next').disabled = tablePage >= totalPages - 1;
+}
+
+$('readings-details').addEventListener('toggle', renderReadingsTable);
+$('readings-prev').addEventListener('click', () => { tablePage--; renderReadingsTable(); });
+$('readings-next').addEventListener('click', () => { tablePage++; renderReadingsTable(); });
 
 function showReading(index, mode) {
   activeIndex = index;
@@ -214,22 +253,39 @@ function drawChart() {
   ctx.strokeStyle = ctx.fillStyle = accent;
   ctx.lineWidth = 2;
   ctx.beginPath();
+  const intervalsBetweenReadings = [];
+  for (let i = 1; i < historyPoints.length; i++) {
+    const interval = historyPoints[i].ts - historyPoints[i - 1].ts;
+    if (interval > 0) intervalsBetweenReadings.push(interval);
+  }
+  intervalsBetweenReadings.sort((a, b) => a - b);
+  const typicalInterval = intervalsBetweenReadings.length >= 3
+    ? intervalsBetweenReadings[Math.floor(intervalsBetweenReadings.length / 2)] : 10000;
+  const gapLimit = Math.min(300000, Math.max(60000, typicalInterval * 3));
   let previous = null;
+  let segmentFirst = null;
+  let segmentLength = 0;
   const isolated = [];
   for (let i = 0; i < historyPoints.length; i++) {
     const point = historyPoints[i];
     if (!Number.isFinite(point.temp_c)) {
+      if (segmentLength === 1) isolated.push(segmentFirst);
       previous = null;
+      segmentLength = 0;
       continue;
     }
-    if (previous) {
+    if (previous && point.ts - previous.ts <= gapLimit) {
       ctx.lineTo(x(point.ts), y(point.temp_c));
+      segmentLength++;
     } else {
+      if (segmentLength === 1) isolated.push(segmentFirst);
       ctx.moveTo(x(point.ts), y(point.temp_c));
-      if (!Number.isFinite(historyPoints[i + 1]?.temp_c)) isolated.push(point);
+      segmentFirst = point;
+      segmentLength = 1;
     }
     previous = point;
   }
+  if (segmentLength === 1) isolated.push(segmentFirst);
   ctx.stroke();
   for (const point of isolated) {
     ctx.beginPath();
@@ -298,19 +354,22 @@ async function refreshChart() {
       point.ts === selected.ts && point.temp_c === selected.temp_c) : -1;
     if (activeIndex < 0) showReading(-1);
 
-    let min = Infinity;
-    let max = -Infinity;
+    let minPoint;
+    let maxPoint;
     let sum = 0;
-    for (const { temp_c } of readings) {
-      min = Math.min(min, temp_c);
-      max = Math.max(max, temp_c);
-      sum += temp_c;
+    for (const point of readings) {
+      if (!minPoint || point.temp_c < minPoint.temp_c) minPoint = point;
+      if (!maxPoint || point.temp_c > maxPoint.temp_c) maxPoint = point;
+      sum += point.temp_c;
     }
-    $('chart-min').textContent = readings.length ? formatTemperature(min) : '—';
-    $('chart-max').textContent = readings.length ? formatTemperature(max) : '—';
+    $('chart-min').textContent = minPoint ? formatTemperature(minPoint.temp_c) : '—';
+    $('chart-max').textContent = maxPoint ? formatTemperature(maxPoint.temp_c) : '—';
+    $('chart-min-time').textContent = minPoint ? dateFormat.format(minPoint.ts) : '';
+    $('chart-max-time').textContent = maxPoint ? dateFormat.format(maxPoint.ts) : '';
     $('chart-avg').textContent = readings.length ? formatTemperature(sum / readings.length) : '—';
     $('chart-error').hidden = true;
     drawChart();
+    renderReadingsTable();
   } catch (error) {
     if (id === requestId) $('chart-error').hidden = false;
   }
@@ -318,6 +377,7 @@ async function refreshChart() {
 
 range.addEventListener('change', () => {
   showReading(-1);
+  tablePage = 0;
   refreshChart();
 });
 new ResizeObserver(drawChart).observe(plot);

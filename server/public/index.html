@@ -51,8 +51,8 @@
         </select>
       </div>
       <dl class="chart-summary">
-        <div><dt>Mínima</dt><dd id="chart-min">—</dd></div>
-        <div><dt>Máxima</dt><dd id="chart-max">—</dd></div>
+        <div><dt>Mínima</dt><dd><span id="chart-min">—</span><small id="chart-min-time"></small></dd></div>
+        <div><dt>Máxima</dt><dd><span id="chart-max">—</span><small id="chart-max-time"></small></dd></div>
         <div><dt>Promedio</dt><dd id="chart-avg">—</dd></div>
       </dl>
       <div class="chart-plot" id="chart-plot">
@@ -68,6 +68,21 @@
         <span id="chart-announcement" class="chart-announcement" role="status"></span>
       </div>
       <p id="chart-error" role="status" hidden>No se pudo actualizar el histórico. Se reintentará automáticamente.</p>
+      <details id="readings-details" class="readings-details">
+        <summary>Ver lecturas en tabla</summary>
+        <div class="readings-scroll">
+          <table>
+            <caption>Lecturas del período seleccionado, de la más reciente a la más antigua</caption>
+            <thead><tr><th scope="col">Fecha y hora</th><th scope="col">Temperatura</th></tr></thead>
+            <tbody id="readings-body"></tbody>
+          </table>
+        </div>
+        <div class="readings-pages">
+          <button id="readings-prev" class="btn btn-ghost" type="button">Anterior</button>
+          <span id="readings-page" aria-live="polite"></span>
+          <button id="readings-next" class="btn btn-ghost" type="button">Siguiente</button>
+        </div>
+      </details>
     </section>
   </main>
 
