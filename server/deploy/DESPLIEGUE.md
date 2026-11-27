@@ -104,7 +104,7 @@ DASH_USER=admin
 DASH_PASS=<una-clave-fuerte-para-el-dashboard>
 OFFLINE_AFTER_MS=30000
 RETENTION_DAYS=7
-# DB_PATH=/var/lib/esp32-monitor/data.db      # opcional; ver nota de SQLite abajo
+DB_PATH=/var/lib/esp32-monitor/data.db
 ```
 
 Node aborta al arrancar si `DEVICE_TOKEN` o `DASH_PASS` están vacíos, así que no dejes los
@@ -114,19 +114,30 @@ valores de ejemplo.
 
 ## 4. Servicio systemd
 
-El servicio corre como `www-data`. Hay que darle permiso de **escritura** sobre la carpeta
-donde SQLite crea `data.db` (y sus archivos `-wal`/`-shm`). Por defecto ese es el propio
-`server/`:
+El servicio corre como `www-data`. Deja el código a nombre de tu usuario SSH y guarda
+SQLite fuera del checkout para que los despliegues no toquen los datos:
 
 ```bash
-# El dueño del código puede seguir siendo tu usuario, pero www-data debe poder escribir
-# el archivo SQLite. Lo más simple: que www-data sea dueño de la carpeta server/.
-sudo chown -R www-data:www-data /opt/esp32-monitor/server
-
-# Protege el .env (contiene el token y la clave del dashboard)
-sudo chmod 600 /opt/esp32-monitor/server/.env
-sudo chown www-data:www-data /opt/esp32-monitor/server/.env
+sudo install -d -o www-data -g www-data -m 750 /var/lib/esp32-monitor
+sudo chown "$USER":www-data /opt/esp32-monitor/server/.env
+sudo chmod 640 /opt/esp32-monitor/server/.env
 ```
+
+Si ya usas `server/data.db`, detén el servicio antes de migrar SQLite. Mueve el archivo
+`data.db` y, si existen, `data.db-wal` y `data.db-shm` a `/var/lib/esp32-monitor/`;
+después cambia su dueño a `www-data`, configura `DB_PATH` y vuelve a iniciar el servicio:
+
+```bash
+sudo systemctl stop esp32-monitor.service
+sudo mv /opt/esp32-monitor/server/data.db /var/lib/esp32-monitor/data.db
+# Si existen, mueve también data.db-wal y data.db-shm antes de reiniciar.
+sudo chown www-data:www-data /var/lib/esp32-monitor/data.db*
+sudoedit /opt/esp32-monitor/server/.env  # añade DB_PATH=/var/lib/esp32-monitor/data.db
+sudo systemctl start esp32-monitor.service
+```
+
+Comprueba que el usuario SSH pueda escribir en `/opt/esp32-monitor/server` para ejecutar
+`npm ci` y que `www-data` pueda leer `.env`.
 
 Instala la unidad:
 
@@ -244,32 +255,83 @@ platformio device monitor -b 115200     # verifica en el log que el POST devuelv
 
 ---
 
-## 9. Actualizaciones futuras (redeploy)
+## 9. Despliegue automático al hacer push
+
+El workflow `.github/workflows/deploy.yml` se ejecuta con cada push a `main` que cambie
+`server/` o el propio workflow. También admite ejecución manual desde **Actions**.
+Actualiza la app Node del VPS; el firmware ESP32 requiere flasheo físico u OTA aparte.
+
+1. En el VPS, conserva el repositorio en `/opt/esp32-monitor` en la rama `main`, con
+   `origin` apuntando a este repositorio. El usuario SSH debe ser dueño del checkout,
+   poder ejecutar `git fetch` y `npm ci`, y tener Node/npm instalados. Si configuraste
+   los permisos antiguos de esta guía (`server/` propiedad de `www-data`), devuélvelo
+   al usuario SSH antes de activar el workflow:
+
+   ```bash
+   sudo chown -R "$USER":"$USER" /opt/esp32-monitor/server
+   sudo chown "$USER":www-data /opt/esp32-monitor/server/.env
+   sudo chmod 640 /opt/esp32-monitor/server/.env
+   ```
+
+   Configura `DB_PATH=/var/lib/esp32-monitor/data.db` y migra la base de datos como se
+   indica en el paso 4. No uses `server/` como ubicación permanente de SQLite.
+   Si el repositorio es privado, configura también en el VPS una clave de lectura para
+   que `git fetch origin main` funcione sin interacción.
+
+2. Crea una clave SSH dedicada en tu equipo y agrega su clave pública a
+   `~/.ssh/authorized_keys` del usuario SSH del VPS:
+
+   ```bash
+   ssh-keygen -t ed25519 -f ./esp32_deploy_key -C esp32-deploy
+   ```
+
+3. Permite únicamente el reinicio del servicio sin contraseña a ese usuario con
+   `sudo visudo -f /etc/sudoers.d/esp32-monitor-deploy`:
+
+   ```text
+   TU_USUARIO_SSH ALL=(root) NOPASSWD: /usr/bin/systemctl restart esp32-monitor.service
+   ```
+
+4. En **GitHub → Settings → Secrets and variables → Actions**, crea estos secretos:
+
+   | Secreto | Valor |
+   |---|---|
+   | `VPS_SSH_HOST` | IP o nombre DNS del VPS |
+   | `VPS_SSH_USER` | Usuario SSH que posee el checkout |
+   | `VPS_SSH_KEY` | Contenido completo de `esp32_deploy_key` (clave privada) |
+   | `VPS_SSH_KNOWN_HOSTS` | Línea de `known_hosts` para el VPS, ver abajo |
+
+   Para obtener `VPS_SSH_KNOWN_HOSTS`, ejecuta en tu equipo
+   `ssh-keyscan -H TU_HOST` (o `ssh-keyscan -p TU_PUERTO -H TU_HOST`) y **verifica la huella
+   con una fuente confiable del VPS** antes de guardar la salida. Si SSH no usa el puerto
+   22, crea además la variable de Actions `VPS_SSH_PORT` con el puerto.
+
+5. Haz push a `main` con un cambio en `server/` y revisa la ejecución en **Actions**.
+   El script remoto hace `git fetch`, avance rápido al commit del push, `npm ci`, reinicia
+   `esp32-monitor` y comprueba que `/api/state` responde `401` sin credenciales. Si hay
+   cambios locales en archivos versionados o la rama diverge, falla sin sobrescribirlos.
+
+El archivo `.env`, la base de datos y sus archivos WAL permanecen únicamente en el VPS.
+No añadas estas credenciales a GitHub ni al repositorio; solo la clave SSH de despliegue
+va en los secretos de Actions. Si cambias `src/` o `include/` sin tocar `server/`, no se
+despliega la app Node.
+
+## 10. Actualizaciones manuales
 
 ```bash
 cd /opt/esp32-monitor
-sudo -u www-data git pull          # si www-data es dueño del repo (paso 4)
-cd server
-sudo -u www-data npm ci --omit=dev # solo si cambiaron dependencias
-sudo systemctl restart esp32-monitor
+git pull --ff-only origin main
+npm --prefix server ci --omit=dev
+sudo systemctl restart esp32-monitor.service
 journalctl -u esp32-monitor -n 30 --no-pager
 ```
-
-> Si al hacer `chown -R www-data` el `git pull` da problemas de "dueño inseguro", puedes
-> ejecutar el pull como tu usuario y luego `sudo chown -R www-data:www-data
-> /opt/esp32-monitor/server` de nuevo.
 
 ---
 
 ## Notas y resolución de problemas
 
-- **SQLite / permisos:** el error más común es que el servicio no pueda escribir `data.db`.
-  Asegúrate de que `www-data` sea dueño de la carpeta `server/` (paso 4). Si prefieres
-  separar los datos del código, define `DB_PATH=/var/lib/esp32-monitor/data.db` en `.env` y:
-  ```bash
-  sudo mkdir -p /var/lib/esp32-monitor
-  sudo chown www-data:www-data /var/lib/esp32-monitor
-  ```
+- **SQLite / permisos:** si el servicio no puede abrir `data.db`, comprueba que `.env`
+  tenga `DB_PATH=/var/lib/esp32-monitor/data.db` y que `www-data` sea dueño de esa carpeta.
   Nota: `esp32-monitor.service` trae `ProtectSystem=full` (deja `/usr`, `/boot`, `/etc` en
   solo lectura). `/opt` y `/var/lib` siguen siendo escribibles, así que ambas rutas de la
   base de datos funcionan.

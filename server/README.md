@@ -49,6 +49,8 @@ curl -X POST http://localhost:8080/api/command \
 ## Despliegue en el VPS
 
 Requisitos: Node ≥ 18, nginx, certbot, un dominio apuntando al VPS (`esp32.tudominio.com`).
+Para activar el despliegue automático desde GitHub Actions al hacer push a `main`,
+sigue [la guía de despliegue](deploy/DESPLIEGUE.md#9-despliegue-automático-al-hacer-push).
 
 ```bash
 # 1) Código en el VPS
