@@ -6,6 +6,7 @@ const path = require('path');
 const express = require('express');
 const basicAuth = require('express-basic-auth');
 const db = require('./db');
+const { configureGmail } = require('./alert-mail');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const DEVICE_TOKEN = process.env.DEVICE_TOKEN || '';
@@ -25,6 +26,7 @@ if (!DASH_PASS) {
   process.exit(1);
 }
 
+const mailConfigured = configureGmail(db, process.env);
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
@@ -65,7 +67,7 @@ app.post('/api/ingest', deviceAuth, (req, res) => {
   const b = req.body || {};
   db.insertReading({
     ts: Date.now(),
-    temp_c: typeof b.temp_c === 'number' ? b.temp_c : null,
+    temp_c: Number.isFinite(b.temp_c) ? b.temp_c : null,
     output_state: normOutput(b.output),
     rssi: Number.isFinite(b.rssi) ? b.rssi : null,
     ssid: typeof b.ssid === 'string' ? b.ssid.slice(0, 64) : null,
@@ -88,6 +90,33 @@ app.get('/api/state', dashAuth, (req, res) => {
     desiredOutput: desired ? desired.output : null,
     serverTime: Date.now(),
   });
+});
+
+app.get('/api/alerts', dashAuth, (req, res) => {
+  res.json({ ...db.getAlerts(), mailConfigured });
+});
+
+app.put('/api/alerts', dashAuth, (req, res) => {
+  const { email, lowC, highC, lowDraft = lowC, highDraft = highC } = req.body || {};
+  const validThreshold = (value) => value === null || Number.isFinite(value);
+  const recipient = typeof email === 'string' ? email.trim() : email;
+  const validEmail = typeof recipient === 'string' && recipient.length <= 254 &&
+    /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(recipient);
+  if (![lowC, highC, lowDraft, highDraft].every(validThreshold)) {
+    return res.status(400).json({ error: 'Ingresa umbrales numéricos válidos.' });
+  }
+  if (lowC !== null && highC !== null && lowC >= highC) {
+    return res.status(400).json({ error: 'El mínimo debe ser menor que el máximo.' });
+  }
+  const enabled = lowC !== null || highC !== null;
+  if ((enabled || recipient !== null) && !validEmail) {
+    return res.status(400).json({ error: 'Ingresa un correo destinatario válido.' });
+  }
+  if (enabled && !mailConfigured) {
+    return res.status(503).json({ error: 'Falta configurar el remitente en el servidor.' });
+  }
+  db.setAlerts({ email: recipient, lowC, highC, lowDraft, highDraft });
+  res.json({ ...db.getAlerts(), mailConfigured });
 });
 
 app.get('/api/history', dashAuth, (req, res) => {

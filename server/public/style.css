@@ -154,3 +154,25 @@ select {
 .readings-pages { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 12px; font-size: .82rem; }
 .readings-pages button:disabled { opacity: .4; cursor: default; }
 [hidden] { display: none !important; }
+
+#alerts-fields {
+  display: grid;
+  gap: 0.75rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+#alerts-fields label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  flex-wrap: wrap;
+  margin-right: 0.75rem;
+}
+
+#alerts-fields input[type="number"] { width: 7rem; }
+#alerts-fields input[type="email"] { width: min(100%, 22rem); }
+#alerts-fields button { justify-self: start; }
+#alerts-status:empty { display: none; }

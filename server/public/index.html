@@ -86,8 +86,27 @@
         </div>
       </details>
     </section>
+    <section class="chart-section" aria-labelledby="alerts-title">
+      <h2 id="alerts-title">Alertas de temperatura</h2>
+      <form id="alerts-form">
+        <fieldset id="alerts-fields" disabled>
+          <label>Correo destinatario <input name="email" type="email" maxlength="254"></label>
+          <div>
+            <label><input name="lowEnabled" type="checkbox"> Activar alarma baja</label>
+            <label>Mínimo (°C) <input name="lowDraft" type="number" step="any"></label>
+          </div>
+          <div>
+            <label><input name="highEnabled" type="checkbox"> Activar alarma alta</label>
+            <label>Máximo (°C) <input name="highDraft" type="number" step="any"></label>
+          </div>
+          <button class="btn" type="submit">Guardar alertas</button>
+        </fieldset>
+        <p id="alerts-status" role="status"></p>
+      </form>
+    </section>
   </main>
 
   <script src="app.js"></script>
+  <script src="alerts.js"></script>
 </body>
 </html>

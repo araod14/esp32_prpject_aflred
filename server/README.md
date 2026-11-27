@@ -85,3 +85,21 @@ debe apuntar `VPS_INGEST_URL` a `https://esp32.tudominio.com/api/ingest`.
 - El `DEVICE_TOKEN` protege la ingesta; la `API_KEY` de la REST local del ESP32 es
   independiente. Usa valores fuertes en ambos.
 - El chart es canvas nativo (sin dependencias de frontend / sin CDN).
+
+## Alertas de temperatura
+
+En **Alertas de temperatura**, indica el correo destinatario y activa la
+alarma baja, la alta o ambas. Cada episodio genera un correo con la lectura
+que lo inició, su umbral y la fecha y hora en UTC.
+
+Para configurar el remitente, añade `SMTP_USER` con tu dirección de Google y
+`SMTP_APP_PASSWORD` con una [contraseña de aplicación de Google](https://support.google.com/accounts/answer/185833?hl=es)
+al archivo privado `server/.env` del VPS. El servidor usa esa dirección como
+remitente y se conecta a `smtp.gmail.com:587` con STARTTLS. Reinicia el servicio
+con `sudo systemctl restart esp32-monitor`. Para verificarlo, activa una alarma
+con un umbral que alcance la siguiente lectura y comprueba la llegada del correo.
+
+`GET /api/alerts` consulta la configuración. `PUT /api/alerts` guarda `email`,
+`lowC` y `highC` (usa `null` para cada alarma desactivada). Los campos opcionales
+`lowDraft` y `highDraft` conservan los umbrales de alarmas desactivadas. Ambas
+rutas requieren Basic Auth. Los fallos definitivos se registran en el servicio.
