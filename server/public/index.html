@@ -43,12 +43,17 @@
     <section class="chart-section">
       <div class="chart-header">
         <h2>Histórico de temperatura</h2>
-        <select id="range" aria-label="Período del histórico">
+        <div class="chart-controls">
+          <button id="zoom-out" aria-label="Alejar" disabled>−</button>
+          <button id="zoom-in" aria-label="Acercar" disabled>+</button>
+          <button id="zoom-reset" disabled>Restablecer</button>
+          <select id="range" aria-label="Período del histórico">
           <option value="15">15 min</option>
           <option value="60" selected>1 hora</option>
           <option value="360">6 horas</option>
           <option value="1440">24 horas</option>
-        </select>
+          </select>
+        </div>
       </div>
       <dl class="chart-summary">
         <div><dt>Mínima</dt><dd><span id="chart-min">—</span><small id="chart-min-time"></small></dd></div>

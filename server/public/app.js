@@ -177,6 +177,68 @@ function showReading(index, mode) {
   if (mode === 'keyboard') announcement.textContent = `${temperature} · ${timestamp}`;
 }
 
+const minSpan = 60000;
+const secondsFormat = new Intl.DateTimeFormat('es', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+let viewport = null;
+let visiblePoints = [];
+let frame;
+function fullView() {
+  const start = historyPoints[0]?.ts ?? 0;
+  return { start, span: (historyPoints.at(-1)?.ts ?? start) - start };
+}
+
+function setViewport(start, span) {
+  const full = fullView();
+  span = Math.max(minSpan, span);
+  viewport = span >= full.span ? null : {
+    start: Math.max(full.start, Math.min(start, full.start + full.span - span)), span,
+  };
+}
+
+function updateView() {
+  const selected = readings[activeIndex];
+  const { start, span } = viewport ?? fullView();
+  visiblePoints = viewport ? historyPoints.filter(p => p.ts >= start && p.ts <= start + span) : historyPoints;
+  readings = visiblePoints.filter(p => Number.isFinite(p.temp_c));
+  activeIndex = selected ? readings.findIndex(p =>
+    p.ts === selected.ts && p.temp_c === selected.temp_c) : -1;
+  if (activeIndex < 0) showReading(-1);
+  $('zoom-in').disabled = span <= minSpan;
+  $('zoom-out').disabled = $('zoom-reset').disabled = !viewport;
+  canvas.classList.toggle('zoomed', !!viewport);
+  let minPoint;
+  let maxPoint;
+  let sum = 0;
+  for (const point of readings) {
+    if (!minPoint || point.temp_c < minPoint.temp_c) minPoint = point;
+    if (!maxPoint || point.temp_c > maxPoint.temp_c) maxPoint = point;
+    sum += point.temp_c;
+  }
+  $('chart-min').textContent = minPoint ? formatTemperature(minPoint.temp_c) : '—';
+  $('chart-max').textContent = maxPoint ? formatTemperature(maxPoint.temp_c) : '—';
+  $('chart-min-time').textContent = minPoint ? dateFormat.format(minPoint.ts) : '';
+  $('chart-max-time').textContent = maxPoint ? dateFormat.format(maxPoint.ts) : '';
+  $('chart-avg').textContent = readings.length ? formatTemperature(sum / readings.length) : '—';
+  drawChart();
+}
+
+function zoom(factor, anchor = .5, target = anchor) {
+  const view = viewport ?? fullView();
+  const span = Math.max(minSpan, view.span * factor);
+  setViewport(view.start + anchor * view.span - target * span, span);
+  showReading(-1);
+  if (!frame) frame = requestAnimationFrame(() => {
+    frame = undefined;
+    updateView();
+  });
+}
+
+$('zoom-in').onclick = () => zoom(.5);
+$('zoom-out').onclick = () => zoom(2);
+$('zoom-reset').onclick = () => { viewport = null; updateView(); };
+
 function drawChart() {
   const dpr = window.devicePixelRatio || 1;
   const width = canvas.clientWidth;
@@ -213,8 +275,8 @@ function drawChart() {
   const step = Math.max(1, Math.ceil((max - min) / 4 * 10)) / 10;
   const lower = Math.floor(min / step) * step - step;
   const upper = Math.ceil(max / step) * step + step;
-  const start = historyPoints[0].ts;
-  const end = historyPoints[historyPoints.length - 1].ts;
+  const { start, span } = viewport ?? fullView();
+  const end = start + span;
   const x = (ts) => start === end ? (left + right) / 2 :
     left + (ts - start) / (end - start) * (right - left);
   const y = (value) => bottom - (value - lower) / (upper - lower) * (bottom - top);
@@ -236,8 +298,8 @@ function drawChart() {
   }
 
   const crossesDay = new Date(start).toDateString() !== new Date(end).toDateString();
-  const tickFormat = crossesDay ? dayTimeFormat : timeFormat;
-  const tickWidth = crossesDay ? 122 : 64;
+  const tickFormat = span < 360000 ? secondsFormat : crossesDay ? dayTimeFormat : timeFormat;
+  const tickWidth = span < 360000 ? 82 : crossesDay ? 122 : 64;
   const tickCount = Math.max(1, Math.min(6, Math.floor((right - left) / tickWidth) - 1));
   for (let i = 0; i <= tickCount; i++) {
     if (start === end && i > 0) break;
@@ -262,8 +324,8 @@ function drawChart() {
   let segmentFirst = null;
   let segmentLength = 0;
   const isolated = [];
-  for (let i = 0; i < historyPoints.length; i++) {
-    const point = historyPoints[i];
+  for (let i = 0; i < visiblePoints.length; i++) {
+    const point = visiblePoints[i];
     if (!Number.isFinite(point.temp_c)) {
       if (segmentLength === 1) isolated.push(segmentFirst);
       previous = null;
@@ -314,15 +376,53 @@ function inspectPointer(event, mode) {
   if (index !== activeIndex || mode !== selectionMode) showReading(index, mode);
 }
 
-canvas.addEventListener('pointermove', (event) => {
-  if (event.pointerType !== 'touch') inspectPointer(event, 'hover');
+function fraction(clientX) {
+  const rect = canvas.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (clientX - rect.left - 48) / Math.max(1, rect.width - 60)));
+}
+
+canvas.addEventListener('wheel', event => {
+  if (!event.deltaY || fullView().span <= minSpan || (!viewport && event.deltaY > 0)) return;
+  event.preventDefault();
+  const delta = event.deltaY * (event.deltaMode ? 16 : 1);
+  zoom(Math.exp(Math.max(-1, Math.min(1, delta / 400))), fraction(event.clientX));
+}, { passive: false });
+
+const pointers = new Map();
+let dragged = false;
+canvas.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || pointers.size >= 2) return;
+  canvas.setPointerCapture(event.pointerId);
+  pointers.set(event.pointerId, event);
+  dragged = pointers.size > 1;
+});
+canvas.addEventListener('pointermove', event => {
+  const prev = pointers.get(event.pointerId);
+  if (!prev) {
+    if (!pointers.size && event.pointerType !== 'touch') inspectPointer(event, 'hover');
+    return;
+  }
+  if (!dragged && Math.hypot(event.clientX - prev.clientX, event.clientY - prev.clientY) < 5) return;
+  dragged = true;
+  pointers.set(event.pointerId, event);
+  if (pointers.size === 2) {
+    const other = [...pointers.values()].find(p => p !== event);
+    const distance = p => Math.max(1, Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY));
+    const center = p => fraction((p.clientX + other.clientX) / 2);
+    zoom(distance(prev) / distance(event), center(prev), center(event));
+  } else if (viewport) {
+    zoom(1, fraction(prev.clientX), fraction(event.clientX));
+  }
 });
 canvas.addEventListener('pointerleave', () => {
   if (selectionMode === 'hover') showReading(-1);
 });
-canvas.addEventListener('pointerup', (event) => {
-  if (event.pointerType === 'touch') inspectPointer(event, 'touch');
+canvas.addEventListener('pointerup', event => {
+  if (pointers.delete(event.pointerId) && !dragged && event.pointerType === 'touch') {
+    inspectPointer(event, 'touch');
+  }
 });
+canvas.addEventListener('lostpointercapture', event => pointers.delete(event.pointerId));
 canvas.addEventListener('blur', () => {
   if (selectionMode === 'keyboard') showReading(-1);
 });
@@ -342,29 +442,12 @@ async function refreshChart() {
   try {
     const points = await api(`/api/history?minutes=${minutes}`);
     if (id !== requestId) return;
-    const selected = displayedRange === minutes ? readings[activeIndex] : undefined;
+    if (displayedRange !== minutes) viewport = null;
     historyPoints = points;
-    readings = points.filter((point) => Number.isFinite(point.temp_c));
     displayedRange = minutes;
-    activeIndex = selected ? readings.findIndex((point) =>
-      point.ts === selected.ts && point.temp_c === selected.temp_c) : -1;
-    if (activeIndex < 0) showReading(-1);
-
-    let minPoint;
-    let maxPoint;
-    let sum = 0;
-    for (const point of readings) {
-      if (!minPoint || point.temp_c < minPoint.temp_c) minPoint = point;
-      if (!maxPoint || point.temp_c > maxPoint.temp_c) maxPoint = point;
-      sum += point.temp_c;
-    }
-    $('chart-min').textContent = minPoint ? formatTemperature(minPoint.temp_c) : '—';
-    $('chart-max').textContent = maxPoint ? formatTemperature(maxPoint.temp_c) : '—';
-    $('chart-min-time').textContent = minPoint ? dateFormat.format(minPoint.ts) : '';
-    $('chart-max-time').textContent = maxPoint ? dateFormat.format(maxPoint.ts) : '';
-    $('chart-avg').textContent = readings.length ? formatTemperature(sum / readings.length) : '—';
+    if (viewport) setViewport(viewport.start, viewport.span);
+    updateView();
     $('chart-error').hidden = true;
-    drawChart();
     renderReadingsTable();
   } catch (error) {
     if (id === requestId) $('chart-error').hidden = false;
