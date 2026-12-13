@@ -74,8 +74,15 @@ PEGA_AQUI_LA_CA_ISRG_ROOT_X1_SI_ACTIVAS_LA_VALIDACION_TLS
 #define NOMINAL_TEMP       25.0
 #define BETA_COEFFICIENT   3950.0
 #define ADC_MAX            4095.0
-// Calibración de un punto: 0.0 °C medidos para una referencia de -6.2 °C.
-constexpr float TEMPERATURE_OFFSET_C = -6.2f;
+// Puntos de calibración (lectura sin corregir, temperatura de referencia).
+// Se obtuvo el punto alto al invertir la calibración anterior para 34.46 °C reportados.
+constexpr float CALIBRATION_LOW_MEASURED_C = 0.0f;
+constexpr float CALIBRATION_LOW_REFERENCE_C = -6.2f;
+constexpr float CALIBRATION_HIGH_MEASURED_C = 28.21306f;
+constexpr float CALIBRATION_HIGH_REFERENCE_C = 33.0f;
+constexpr float TEMPERATURE_SCALE =
+    (CALIBRATION_HIGH_REFERENCE_C - CALIBRATION_LOW_REFERENCE_C) /
+    (CALIBRATION_HIGH_MEASURED_C - CALIBRATION_LOW_MEASURED_C);
 
 // Salida digital controlable por API (GPIO 26, pin de propósito general)
 #define OUTPUT_PIN         26
@@ -99,7 +106,9 @@ float readTemperature() {
   steinhart /= BETA_COEFFICIENT;
   steinhart += 1.0 / (NOMINAL_TEMP + 273.15);
   steinhart = 1.0 / steinhart;
-  return steinhart - 273.15 + TEMPERATURE_OFFSET_C;
+  const float measuredC = steinhart - 273.15;
+  return CALIBRATION_LOW_REFERENCE_C +
+         (measuredC - CALIBRATION_LOW_MEASURED_C) * TEMPERATURE_SCALE;
 }
 
 bool checkApiKey() {
