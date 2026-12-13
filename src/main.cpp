@@ -74,6 +74,8 @@ PEGA_AQUI_LA_CA_ISRG_ROOT_X1_SI_ACTIVAS_LA_VALIDACION_TLS
 #define NOMINAL_TEMP       25.0
 #define BETA_COEFFICIENT   3950.0
 #define ADC_MAX            4095.0
+// Calibración de un punto: 0.0 °C medidos para una referencia de -6.2 °C.
+constexpr float TEMPERATURE_OFFSET_C = -6.2f;
 
 // Salida digital controlable por API (GPIO 26, pin de propósito general)
 #define OUTPUT_PIN         26
@@ -97,7 +99,7 @@ float readTemperature() {
   steinhart /= BETA_COEFFICIENT;
   steinhart += 1.0 / (NOMINAL_TEMP + 273.15);
   steinhart = 1.0 / steinhart;
-  return steinhart - 273.15;
+  return steinhart - 273.15 + TEMPERATURE_OFFSET_C;
 }
 
 bool checkApiKey() {
